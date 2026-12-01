@@ -101,7 +101,7 @@ var Tracker = class {
   host;
   member;
   items = /* @__PURE__ */ new Map();
-  /** Captured this session, so a confirmation that renders again can't undo a removal. */
+  // so it doesn't come back if you remove it while the popup is open
   captured = /* @__PURE__ */ new Set();
   subscribing = /* @__PURE__ */ new Set();
   queue = Promise.resolve();
@@ -112,7 +112,7 @@ var Tracker = class {
   now() {
     return this.host.now?.() ?? Date.now();
   }
-  /** Every read and write of the list goes through here, one at a time. */
+  // one at a time or they overwrite each other
   exclusive(task) {
     const result = this.queue.then(task);
     this.queue = result.catch(() => {
@@ -125,7 +125,6 @@ var Tracker = class {
   key(member, id2) {
     return `pending:${member}:${id2}`;
   }
-  /** Loads the member's list. Other windows can change it, so `fresh` rereads it. */
   async load(member, fresh = false) {
     if (this.member === member && !fresh) return;
     const prefix = `pending:${member}:`;
@@ -141,7 +140,6 @@ var Tracker = class {
     this.items = items;
     this.changed();
   }
-  /** Rereads the list, and drops what has expired. */
   refresh() {
     return this.exclusive(async () => {
       const member = this.host.me();
@@ -151,7 +149,6 @@ var Tracker = class {
       this.changed();
     });
   }
-  /** `exclusive`, with the member's list loaded and only while they're still signed in here. */
   owned(member, task) {
     return this.exclusive(async () => {
       this.assertCurrent(member);
@@ -173,7 +170,7 @@ var Tracker = class {
       return true;
     });
   }
-  /** Changes an item only if it is still listed, so nothing brings back a removed one. */
+  // don't bring back removed ones
   change(member, id2, update) {
     return this.owned(member, async () => {
       const item = this.items.get(id2);
@@ -196,17 +193,15 @@ var Tracker = class {
       return ok;
     });
   }
-  /** Adds a number by hand. It may be old, so look as far back as we'd keep one. */
+  // could be old so check the last 30 days
   async add(id2) {
     const member = this.host.me();
     return !!member && this.insert(member, id2, this.now() - PENDING_MS);
   }
-  /** Adds one Owl just confirmed, so there is nothing older to look through. */
   async follow(id2) {
     const member = this.host.me();
     return !!member && this.insert(member, id2, this.now());
   }
-  /** Resolves whether it's really gone from this device. */
   async remove(id2) {
     const member = this.host.me();
     return !!member && this.drop(member, [id2]);
@@ -217,7 +212,6 @@ var Tracker = class {
     await this.refresh();
     return this.drop(member, [...this.items.keys()]);
   }
-  /** Adds the number from a confirmation Owl just showed. */
   async capture(blocks) {
     if (!this.host.autoSubscribe()) return;
     const id2 = parseSubmission(blocks);
@@ -231,7 +225,6 @@ var Tracker = class {
     this.captured.delete(key);
     this.host.log("could not save a pending confession");
   }
-  /** Handles a live message event. */
   async onEvent(event) {
     const channel = event.channel;
     const msg = event.message ?? event;
@@ -270,7 +263,7 @@ var Tracker = class {
     const listed = await this.change(member, id2, ({ rejectedAt: _, ...item }) => ({ ...item, post }));
     if (listed) await this.subscribe(member, id2);
   }
-  /** Switching workspace changes whose account calls use, so check before each one. */
+  // don't use the wrong account if you switch workspaces
   async call(member, method, params) {
     this.assertCurrent(member);
     const result = await this.host.call(method, params);
@@ -300,7 +293,6 @@ var Tracker = class {
       this.subscribing.delete(key);
     }
   }
-  /** A channel's messages, newest first, and whether that was all of them. */
   async history(member, channel, oldest, latest, maxPages) {
     const messages = [];
     let cursor = "";
@@ -319,7 +311,6 @@ var Tracker = class {
     }
     return { messages, complete: false };
   }
-  /** Finds what happened while Slick wasn't watching. */
   catchUp() {
     return this.running ??= this.check().catch((error) => this.failed(error)).finally(() => {
       this.running = void 0;
@@ -382,7 +373,6 @@ var Tracker = class {
     const post = messages.find((msg) => parsePost(msg) === id2);
     if (post) await this.found(member, id2, { channel, ts: post.ts });
   }
-  /** Resolves whether it worked, so one failure doesn't hold up the rest. */
   async attempt(task) {
     try {
       await task();
@@ -459,7 +449,7 @@ var OwlSubscribe = class extends import_slick.SlickPlugin {
   me() {
     return HACK_CLUB.test(location.pathname) ? this.api.members.getCurrentMemberId() : void 0;
   }
-  /** Slack can still be loading its account when plugins start. */
+  // slack might not be loaded yet
   boot() {
     if (this.me()) void this.tracker.catchUp();
     else this.bootTimer = setTimeout(() => this.boot(), BOOT_MS);

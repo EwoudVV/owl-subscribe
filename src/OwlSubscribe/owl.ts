@@ -1,5 +1,3 @@
-// What Owl (github.com/hackclub-community/owl) posts, and how to read it.
-
 export const OWL_APP = 'A0C5L27PB9P';
 export const OWL_USER = 'U0C5Q89C2P4';
 export const CONFESSIONS = 'CNMU9L92Q';
@@ -21,7 +19,7 @@ export type Decision = { id: number; ts: string } & (
   | { verdict: 'rejected' | 'unapproved' | 'unrejected' }
 );
 
-/** Slack sets these fields, so a message's text cannot fake them. */
+// slack sets these so people can't fake them
 export function isOwl(msg: OwlMessage | undefined): boolean {
   return !!msg && (msg.user === OWL_USER || msg.app_id === OWL_APP || msg.bot_profile?.app_id === OWL_APP);
 }
@@ -31,7 +29,6 @@ function toId(digits: string | undefined): number | undefined {
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 }
 
-/** A number someone typed, with or without the `#`. */
 export function parseId(input: string): number | undefined {
   return toId(/^#?(\d{1,9})$/.exec(input.trim())?.[1]);
 }
@@ -39,10 +36,7 @@ export function parseId(input: string): number | undefined {
 const SUBMITTED =
   /^(?:Post #(\d+) is awaiting review\.|Confession #(\d+) (?:submitted and awaiting review\.|was already submitted \(pending\)\.))/;
 
-/**
- * The number in Owl's confirmation, from its modal or its DM. Only looks at how
- * the first block starts, and returns nothing else: the modal can hold a reply key.
- */
+// only return the number, the popup can have a reply key in it
 export function parseSubmission(blocks: unknown): number | undefined {
   if (!Array.isArray(blocks)) return;
   const first = blocks[0] as { type?: string; text?: { text?: unknown } } | undefined;
@@ -51,7 +45,6 @@ export function parseSubmission(blocks: unknown): number | undefined {
   return toId(match?.[1] ?? match?.[2]);
 }
 
-/** The number of a published confession, if this is the message that starts its thread. */
 export function parsePost(msg: OwlMessage | undefined): number | undefined {
   if (!msg?.ts || !isOwl(msg) || (msg.thread_ts && msg.thread_ts !== msg.ts)) return;
   return toId(/^(\d+): /.exec(msg.text ?? '')?.[1]);
@@ -60,7 +53,6 @@ export function parsePost(msg: OwlMessage | undefined): number | undefined {
 const DECIDED =
   /^Confession \*#(\d+)\* was \*(?:approved to <#(C[A-Z0-9]+)(?:\|[^>]*)?>|(rejected|unapproved|unrejected))\*/;
 
-/** A line from #confessions-log. */
 export function parseDecision(msg: OwlMessage | undefined): Decision | undefined {
   if (!msg?.ts || !isOwl(msg)) return;
   const match = DECIDED.exec(msg.text ?? '');

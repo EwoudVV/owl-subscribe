@@ -20,7 +20,7 @@ test('ignores anything that is not a pending confirmation', () => {
   assert.equal(parseSubmission([]), undefined);
   assert.equal(parseSubmission([section('Confession #8 was already submitted (accepted).')]), undefined);
   assert.equal(parseSubmission([section('Do you want to submit this confession for review?')]), undefined);
-  // Quoted in someone's own confession, below Owl's prompt.
+  // someone quoting it in their own post
   assert.equal(
     parseSubmission([section('Do you want to submit this?'), section('Post #5 is awaiting review.')]),
     undefined,

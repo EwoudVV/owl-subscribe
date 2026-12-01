@@ -1,15 +1,10 @@
-// Subscribes you to your own Owl confessions once they're approved. Everything
-// happens in this client, so Owl never has to know who posted what.
-//
-// Reading Owl's confirmation is based on Taut's OwlMode (GPL-3.0,
-// github.com/jeremy46231/taut).
+// popup stuff is based on OwlMode from taut (GPL-3.0, github.com/jeremy46231/taut)
 
 import { SlickPlugin } from '$slick';
 import * as meta from './meta.ts';
 import { OWL_APP, parseId, parseSubmission } from './owl.ts';
 import { expiresAt, Tracker, type LiveEvent, type Pending } from './tracker.ts';
 
-/** Hack Club's enterprise and workspace, the only place Owl runs. */
 const HACK_CLUB = /^\/client\/(?:E09V59WQY1E|T0266FRGM)(?:\/|$)/;
 const CHECK_MS = 10 * 60_000;
 const BOOT_MS = 5_000;
@@ -55,7 +50,7 @@ export default class OwlSubscribe extends SlickPlugin<typeof meta.settings> {
       .slick-owl-subscribe__note { margin: 8px 0; font-size: 13px; color: var(--dt_color-content-sec, inherit); }
     `);
 
-    // Deletes and edits can arrive as their own type rather than as a subtype.
+    // edits can come in as either one
     for (const type of ['message', 'message_changed']) {
       this.api.rtm.on(type, (event) => void this.tracker.onEvent(event as LiveEvent));
     }
@@ -72,7 +67,7 @@ export default class OwlSubscribe extends SlickPlugin<typeof meta.settings> {
       );
     });
 
-    // Builds before 157 have no plugin panels, so use a tab there.
+    // no settings panel before build 157
     if (typeof this.api.settings.panel === 'function') this.api.settings.panel(() => <this.Panel />);
     else this.api.settings.addTab({ label: meta.pluginName, icon: 'glasses', render: () => <this.Panel /> });
 
@@ -96,7 +91,7 @@ export default class OwlSubscribe extends SlickPlugin<typeof meta.settings> {
     return HACK_CLUB.test(location.pathname) ? this.api.members.getCurrentMemberId() : undefined;
   }
 
-  /** Slack can still be loading its account when plugins start. */
+  // slack might not be loaded yet
   private boot() {
     if (this.me()) void this.tracker.catchUp();
     else this.bootTimer = setTimeout(() => this.boot(), BOOT_MS);

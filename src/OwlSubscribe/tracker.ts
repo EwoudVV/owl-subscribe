@@ -14,20 +14,18 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 export const PENDING_MS = 30 * DAY;
 export const REJECTED_MS = 7 * DAY;
-/** Covers clock differences, and the gap between Owl's post and its log line. */
+// in case clocks are off or the log is late
 const OVERLAP_MS = 10 * MINUTE;
 const PAGE_SIZE = '200';
 const MAX_LOG_PAGES = 50;
-/** The direct search is only a fallback, and #meta is busy. */
+// #meta has way too many messages to check them all
 const MAX_SEARCH_PAGES = 10;
 
 export type Post = { channel: string; ts: string };
 export type Pending = {
   added: number;
-  /** Everything before this (ms) has been checked. */
   since: number;
   rejectedAt?: number;
-  /** Found, but not subscribed to yet. */
   post?: Post;
 };
 
@@ -39,15 +37,11 @@ export type TrackerStorage = {
 
 export type TrackerHost = {
   storage: TrackerStorage;
-  /** Calls Slack as the signed-in user; throws on failure. */
   call(method: string, params: Record<string, string>): Promise<any>;
-  /** The signed-in member, or nothing while Slack boots or in another workspace. */
   me(): string | undefined;
   isActive(): boolean;
-  /** Whether to add new confessions without being asked. */
   autoSubscribe(): boolean;
   onChange(items: ReadonlyMap<number, Pending>): void;
-  /** Something failed and is worth another `catchUp` soon. */
   onRetry(): void;
   log(...args: unknown[]): void;
   now?(): number;
@@ -69,7 +63,7 @@ export class Tracker {
   private host: TrackerHost;
   private member: string | undefined;
   private items = new Map<number, Pending>();
-  /** Captured this session, so a confirmation that renders again can't undo a removal. */
+  // so it doesn't come back if you remove it while the popup is open
   private captured = new Set<string>();
   private subscribing = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -83,7 +77,7 @@ export class Tracker {
     return this.host.now?.() ?? Date.now();
   }
 
-  /** Every read and write of the list goes through here, one at a time. */
+  // one at a time or they overwrite each other
   private exclusive<T>(task: () => Promise<T>): Promise<T> {
     const result = this.queue.then(task);
     this.queue = result.catch(() => {});
@@ -98,7 +92,6 @@ export class Tracker {
     return `pending:${member}:${id}`;
   }
 
-  /** Loads the member's list. Other windows can change it, so `fresh` rereads it. */
   private async load(member: string, fresh = false) {
     if (this.member === member && !fresh) return;
     const prefix = `pending:${member}:`;
@@ -115,7 +108,6 @@ export class Tracker {
     this.changed();
   }
 
-  /** Rereads the list, and drops what has expired. */
   refresh(): Promise<void> {
     return this.exclusive(async () => {
       const member = this.host.me();
@@ -126,7 +118,6 @@ export class Tracker {
     });
   }
 
-  /** `exclusive`, with the member's list loaded and only while they're still signed in here. */
   private owned<T>(member: string, task: () => Promise<T>): Promise<T> {
     return this.exclusive(async () => {
       this.assertCurrent(member);
@@ -151,7 +142,7 @@ export class Tracker {
     });
   }
 
-  /** Changes an item only if it is still listed, so nothing brings back a removed one. */
+  // don't bring back removed ones
   private change(member: string, id: number, update: (item: Pending) => Pending): Promise<boolean> {
     return this.owned(member, async () => {
       const item = this.items.get(id);
@@ -176,19 +167,17 @@ export class Tracker {
     });
   }
 
-  /** Adds a number by hand. It may be old, so look as far back as we'd keep one. */
+  // could be old so check the last 30 days
   async add(id: number): Promise<boolean> {
     const member = this.host.me();
     return !!member && this.insert(member, id, this.now() - PENDING_MS);
   }
 
-  /** Adds one Owl just confirmed, so there is nothing older to look through. */
   async follow(id: number): Promise<boolean> {
     const member = this.host.me();
     return !!member && this.insert(member, id, this.now());
   }
 
-  /** Resolves whether it's really gone from this device. */
   async remove(id: number): Promise<boolean> {
     const member = this.host.me();
     return !!member && this.drop(member, [id]);
@@ -201,7 +190,6 @@ export class Tracker {
     return this.drop(member, [...this.items.keys()]);
   }
 
-  /** Adds the number from a confirmation Owl just showed. */
   async capture(blocks: unknown): Promise<void> {
     if (!this.host.autoSubscribe()) return;
     const id = parseSubmission(blocks);
@@ -216,7 +204,6 @@ export class Tracker {
     this.host.log('could not save a pending confession');
   }
 
-  /** Handles a live message event. */
   async onEvent(event: LiveEvent): Promise<void> {
     const channel = event.channel;
     const msg = event.message ?? event;
@@ -228,7 +215,7 @@ export class Tracker {
     try {
       if (channel === CONFESSIONS || channel === META) {
         const id = parsePost(msg);
-        // An edit can arrive for a post that has since been taken down.
+        // skip edits, the post might be gone
         if (id && !event.message) await this.found(member, id, { channel, ts: msg.ts! });
       } else if (channel === LOG && !event.message) {
         const decision = parseDecision(msg);
@@ -261,7 +248,7 @@ export class Tracker {
     if (listed) await this.subscribe(member, id);
   }
 
-  /** Switching workspace changes whose account calls use, so check before each one. */
+  // don't use the wrong account if you switch workspaces
   private async call(member: string, method: string, params: Record<string, string>) {
     this.assertCurrent(member);
     const result = await this.host.call(method, params);
@@ -282,7 +269,7 @@ export class Tracker {
         return Array.isArray(subscriptions) && subscriptions.includes(post.ts);
       };
       if (!(await isSubscribed())) {
-        // It may have been removed, or taken down, while we were checking.
+        // could've been removed while waiting
         if (this.items.get(id)?.post?.ts !== post.ts) return;
         await this.call(member, 'subscriptions.thread.add', { ...thread, last_read: post.ts });
         if (!(await isSubscribed())) throw new Error('Slack did not keep the subscription');
@@ -294,7 +281,6 @@ export class Tracker {
     }
   }
 
-  /** A channel's messages, newest first, and whether that was all of them. */
   private async history(member: string, channel: string, oldest: number, latest: number, maxPages: number) {
     const messages: OwlMessage[] = [];
     let cursor = '';
@@ -314,7 +300,6 @@ export class Tracker {
     return { messages, complete: false };
   }
 
-  /** Finds what happened while Slick wasn't watching. */
   catchUp(): Promise<void> {
     return (this.running ??= this.check()
       .catch((error) => this.failed(error))
@@ -382,13 +367,12 @@ export class Tracker {
   }
 
   private async findApproved(member: string, id: number, channel: string, at: number) {
-    // Owl posts the confession just before it logs the decision.
+    // owl posts it right before the log message
     const { messages } = await this.history(member, channel, at - OVERLAP_MS, at + MINUTE, MAX_SEARCH_PAGES);
     const post = messages.find((msg) => parsePost(msg) === id);
     if (post) await this.found(member, id, { channel, ts: post.ts! });
   }
 
-  /** Resolves whether it worked, so one failure doesn't hold up the rest. */
   private async attempt(task: () => Promise<unknown>): Promise<boolean> {
     try {
       await task();
