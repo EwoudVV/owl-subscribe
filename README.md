@@ -55,7 +55,7 @@ so it doesn't tell owl anything new, but don't treat it as a guarantee that you'
 
 on desktop slick builds 156 and 164 on a mac:
 
-- installing the plugin file
+- installing it from the link above
 - finding a real approved confession, subscribing to it and deleting the number
 - reading the number from a fake owl popup shown in slack's real popup component, and not saving the reply key
 
