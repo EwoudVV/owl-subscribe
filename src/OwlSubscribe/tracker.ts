@@ -44,6 +44,8 @@ export type TrackerHost = {
   /** The signed-in member, or nothing while Slack boots or in another workspace. */
   me(): string | undefined;
   isActive(): boolean;
+  /** Whether to add new confessions without being asked. */
+  autoSubscribe(): boolean;
   onChange(items: ReadonlyMap<number, Pending>): void;
   /** Something failed and is worth another `catchUp` soon. */
   onRetry(): void;
@@ -180,6 +182,12 @@ export class Tracker {
     return !!member && this.insert(member, id, this.now() - PENDING_MS);
   }
 
+  /** Adds one Owl just confirmed, so there is nothing older to look through. */
+  async follow(id: number): Promise<boolean> {
+    const member = this.host.me();
+    return !!member && this.insert(member, id, this.now());
+  }
+
   /** Resolves whether it's really gone from this device. */
   async remove(id: number): Promise<boolean> {
     const member = this.host.me();
@@ -195,6 +203,7 @@ export class Tracker {
 
   /** Adds the number from a confirmation Owl just showed. */
   async capture(blocks: unknown): Promise<void> {
+    if (!this.host.autoSubscribe()) return;
     const id = parseSubmission(blocks);
     const member = this.host.me();
     if (!id || !member) return;

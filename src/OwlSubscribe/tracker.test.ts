@@ -24,6 +24,7 @@ function fixture(stored = new Map<string, any>()) {
     now: START,
     me: ME as string | undefined,
     active: true,
+    auto: true,
     retries: 0,
     items: new Map<number, Pending>() as ReadonlyMap<number, Pending>,
     logs: [] as unknown[][],
@@ -49,6 +50,7 @@ function fixture(stored = new Map<string, any>()) {
     },
     me: () => state.me,
     isActive: () => state.active,
+    autoSubscribe: () => state.auto,
     now: () => state.now,
     onChange: (items) => void (state.items = items),
     onRetry: () => void state.retries++,
@@ -373,4 +375,32 @@ test('says when the list could not be saved or deleted', async () => {
   assert.equal(await tracker.remove(42), false);
   assert.equal(state.items.size, 1);
   assert.equal(stored.size, 1);
+});
+
+test('adds nothing by itself when auto-subscribe is off', async () => {
+  const { tracker, state, stored } = fixture();
+  state.auto = false;
+  await tracker.capture(confirmation(42));
+  const blocks = [{ type: 'section', text: { text: 'Confession #43 submitted and awaiting review.' } }];
+  await tracker.onEvent({ channel: 'D1', message: { user: OWL_USER, ts: POSTED, blocks } });
+  assert.equal(stored.size, 0);
+
+  state.auto = true;
+  await tracker.capture(confirmation(44));
+  assert.deepEqual([...state.items.keys()], [44]);
+});
+
+test('still follows chosen and existing confessions when auto-subscribe is off', async () => {
+  const { tracker, state, stored, adds } = fixture();
+  await tracker.capture(confirmation(41));
+  state.auto = false;
+  assert.equal(await tracker.follow(42), true);
+  assert.equal(state.items.get(42)?.since, START);
+  assert.equal(await tracker.add(43), true);
+
+  for (const id of [41, 42, 43]) {
+    await tracker.onEvent({ ...owl(`${id}: hi`, ts(START + id * 1000)), channel: CONFESSIONS });
+  }
+  assert.equal(adds().length, 3);
+  assert.equal(stored.size, 0);
 });

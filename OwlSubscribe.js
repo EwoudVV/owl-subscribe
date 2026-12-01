@@ -33,7 +33,14 @@ var pluginName = "Owl Subscribe";
 var description = "Get reply notifications for your own Owl confessions once they are approved. Saves your pending confession numbers on this device.";
 var category = "hackclub";
 var defaultEnabled = false;
-var settings = {};
+var settings = {
+  autoSubscribe: {
+    type: "boolean",
+    label: "Auto-subscribe to Owl posts you create",
+    description: "Subscribes you once a post is approved. When this is off, choose for each post in Owl's popup, or add its number yourself. Posts already on your list stay there.",
+    default: true
+  }
+};
 
 // owl.ts
 var OWL_APP = "A0C5L27PB9P";
@@ -194,6 +201,11 @@ var Tracker = class {
     const member = this.host.me();
     return !!member && this.insert(member, id2, this.now() - PENDING_MS);
   }
+  /** Adds one Owl just confirmed, so there is nothing older to look through. */
+  async follow(id2) {
+    const member = this.host.me();
+    return !!member && this.insert(member, id2, this.now());
+  }
   /** Resolves whether it's really gone from this device. */
   async remove(id2) {
     const member = this.host.me();
@@ -207,6 +219,7 @@ var Tracker = class {
   }
   /** Adds the number from a confirmation Owl just showed. */
   async capture(blocks) {
+    if (!this.host.autoSubscribe()) return;
     const id2 = parseSubmission(blocks);
     const member = this.host.me();
     if (!id2 || !member) return;
@@ -396,7 +409,9 @@ var OwlSubscribe = class extends import_slick.SlickPlugin {
   static category = category;
   static defaultEnabled = defaultEnabled;
   static settings = settings;
+  static liveSettings = ["autoSubscribe"];
   items = new this.api.Store(/* @__PURE__ */ new Map());
+  auto = new this.api.Store(this.config.autoSubscribe !== false);
   checkTimer;
   bootTimer;
   retryTimer;
@@ -406,6 +421,7 @@ var OwlSubscribe = class extends import_slick.SlickPlugin {
     call: (method, params) => this.api.userAPI(method, params, { signal: this.api.signal, rateLimitRetries: 2 }),
     me: () => this.me(),
     isActive: () => this.api.isActive(),
+    autoSubscribe: () => this.auto.get(),
     onChange: (items) => this.items.set(items),
     onRetry: () => this.retry(),
     log: this.log
@@ -437,6 +453,9 @@ var OwlSubscribe = class extends import_slick.SlickPlugin {
     clearTimeout(this.retryTimer);
     this.checkTimer = this.bootTimer = this.retryTimer = void 0;
   }
+  onSettingsChange() {
+    this.auto.set(this.config.autoSubscribe !== false);
+  }
   me() {
     return HACK_CLUB.test(location.pathname) ? this.api.members.getCurrentMemberId() : void 0;
   }
@@ -458,13 +477,27 @@ var OwlSubscribe = class extends import_slick.SlickPlugin {
   }
   Captured = ({ id: id2, blocks }) => {
     const saved = this.items.use().has(id2);
+    const auto = this.auto.use();
+    const [chosen, setChosen] = React.useState(false);
+    const [failed, setFailed] = React.useState(false);
+    const { Button } = this.api.elements;
     React.useEffect(() => {
       void this.tracker.capture(blocks);
     }, [id2]);
-    return saved ? /* @__PURE__ */ React.createElement("p", { className: "slick-owl-subscribe__note" }, "Slick will subscribe you to #", id2, " if it\u2019s approved.") : null;
+    if (saved) {
+      return /* @__PURE__ */ React.createElement("p", { className: "slick-owl-subscribe__note" }, "Slick will subscribe you to #", id2, " if it\u2019s approved.");
+    }
+    if (auto || chosen) return null;
+    const follow = async () => {
+      const ok = await this.tracker.follow(id2).catch(() => false);
+      setChosen(ok);
+      setFailed(!ok);
+    };
+    return /* @__PURE__ */ React.createElement("div", { className: "slick-owl-subscribe__note" }, /* @__PURE__ */ React.createElement(Button, { htmlType: "button", type: "outline", size: "small", onClick: () => void follow() }, "Subscribe me if it\u2019s approved"), failed ? /* @__PURE__ */ React.createElement("p", null, "Couldn\u2019t save it. Try again.") : null);
   };
   Panel = () => {
     const items = this.items.use();
+    const auto = this.auto.use();
     const [value, setValue] = React.useState("");
     const [error, setError] = React.useState(null);
     const { Button, FormTextInput, Label } = this.api.elements;
@@ -483,7 +516,7 @@ var OwlSubscribe = class extends import_slick.SlickPlugin {
       setValue("");
       void this.tracker.catchUp();
     };
-    return /* @__PURE__ */ React.createElement("div", { className: "slick-owl-subscribe" }, /* @__PURE__ */ React.createElement("p", null, "New confessions you submit with Slick open are added here. Add ones you submitted elsewhere yourself, like with /owl on your phone."), /* @__PURE__ */ React.createElement("p", null, "These numbers link you to your confessions. Anyone who can read Slick\u2019s files on this device can see them. Each one is deleted once you\u2019re subscribed, 7 days after a rejection, or after 30 days."), /* @__PURE__ */ React.createElement(Label, { text: "Confession number", htmlFor: INPUT_ID }), /* @__PURE__ */ React.createElement(
+    return /* @__PURE__ */ React.createElement("div", { className: "slick-owl-subscribe" }, /* @__PURE__ */ React.createElement("p", null, auto ? "New confessions you submit with Slick open are added here." : "Auto-subscribe is off, so new confessions are only added if you choose to in Owl's popup.", " ", "Add ones you submitted elsewhere yourself, like with /owl on your phone."), /* @__PURE__ */ React.createElement("p", null, "These numbers link you to your confessions. Anyone who can read Slick\u2019s files on this device can see them. Each one is deleted once you\u2019re subscribed, 7 days after a rejection, or after 30 days."), /* @__PURE__ */ React.createElement(Label, { text: "Confession number", htmlFor: INPUT_ID }), /* @__PURE__ */ React.createElement(
       FormTextInput,
       {
         id: INPUT_ID,

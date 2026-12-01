@@ -26,8 +26,10 @@ export default class OwlSubscribe extends SlickPlugin<typeof meta.settings> {
   static readonly category = meta.category;
   static readonly defaultEnabled = meta.defaultEnabled;
   static readonly settings = meta.settings;
+  static readonly liveSettings = ['autoSubscribe'] as const;
 
   private items = new this.api.Store<ReadonlyMap<number, Pending>>(new Map());
+  private auto = new this.api.Store(this.config.autoSubscribe !== false);
   private checkTimer: ReturnType<typeof setInterval> | undefined;
   private bootTimer: ReturnType<typeof setTimeout> | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -38,6 +40,7 @@ export default class OwlSubscribe extends SlickPlugin<typeof meta.settings> {
     call: (method, params) => this.api.userAPI(method, params, { signal: this.api.signal, rateLimitRetries: 2 }),
     me: () => this.me(),
     isActive: () => this.api.isActive(),
+    autoSubscribe: () => this.auto.get(),
     onChange: (items) => this.items.set(items),
     onRetry: () => this.retry(),
     log: this.log,
@@ -85,6 +88,10 @@ export default class OwlSubscribe extends SlickPlugin<typeof meta.settings> {
     this.checkTimer = this.bootTimer = this.retryTimer = undefined;
   }
 
+  onSettingsChange() {
+    this.auto.set(this.config.autoSubscribe !== false);
+  }
+
   private me(): string | undefined {
     return HACK_CLUB.test(location.pathname) ? this.api.members.getCurrentMemberId() : undefined;
   }
@@ -109,16 +116,36 @@ export default class OwlSubscribe extends SlickPlugin<typeof meta.settings> {
 
   private readonly Captured = ({ id, blocks }: { id: number; blocks: unknown }) => {
     const saved = this.items.use().has(id);
+    const auto = this.auto.use();
+    const [chosen, setChosen] = React.useState(false);
+    const [failed, setFailed] = React.useState(false);
+    const { Button } = this.api.elements;
     React.useEffect(() => {
       void this.tracker.capture(blocks);
     }, [id]);
-    return saved ? (
-      <p className="slick-owl-subscribe__note">Slick will subscribe you to #{id} if it&rsquo;s approved.</p>
-    ) : null;
+
+    if (saved) {
+      return <p className="slick-owl-subscribe__note">Slick will subscribe you to #{id} if it&rsquo;s approved.</p>;
+    }
+    if (auto || chosen) return null;
+    const follow = async () => {
+      const ok = await this.tracker.follow(id).catch(() => false);
+      setChosen(ok);
+      setFailed(!ok);
+    };
+    return (
+      <div className="slick-owl-subscribe__note">
+        <Button htmlType="button" type="outline" size="small" onClick={() => void follow()}>
+          Subscribe me if it&rsquo;s approved
+        </Button>
+        {failed ? <p>Couldn&rsquo;t save it. Try again.</p> : null}
+      </div>
+    );
   };
 
   private readonly Panel = () => {
     const items = this.items.use();
+    const auto = this.auto.use();
     const [value, setValue] = React.useState('');
     const [error, setError] = React.useState<string | null>(null);
     const { Button, FormTextInput, Label } = this.api.elements;
@@ -142,8 +169,10 @@ export default class OwlSubscribe extends SlickPlugin<typeof meta.settings> {
     return (
       <div className="slick-owl-subscribe">
         <p>
-          New confessions you submit with Slick open are added here. Add ones you submitted elsewhere yourself, like
-          with /owl on your phone.
+          {auto
+            ? 'New confessions you submit with Slick open are added here.'
+            : "Auto-subscribe is off, so new confessions are only added if you choose to in Owl's popup."}{' '}
+          Add ones you submitted elsewhere yourself, like with /owl on your phone.
         </p>
         <p>
           These numbers link you to your confessions. Anyone who can read Slick&rsquo;s files on this device can see
